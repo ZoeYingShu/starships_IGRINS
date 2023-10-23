@@ -29,6 +29,14 @@ instrum['nirps_hr'] = {
 
 }
 
+instrum['igrins'] = {
+'name': 'igrins',
+'nord': 54,
+'npix': 2048,
+'resol': 45000,
+'high_res_wv_lim': [1.45, 2.45] 
+
+}
 
 def load_instrum(instrum_name):
     return instrum[instrum_name]
