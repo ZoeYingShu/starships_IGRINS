@@ -382,11 +382,16 @@ def read_all_sp_igrins(path, file_list, blaze_path=None, input_type='data'):
 
                 header = hdul[0].header
                 image = hdul[0].data
-                wvsol = hdul[1].data
+
+                try:
+                    wvsol = hdul[1].data
+                    wv.append(wvsol)
+                except IndexError:
+                    pass
 
                 headers.append(header)
                 count.append(image)
-                wv.append(wvsol)
+                # wv.append(wvsol)
 
                 hdul.close()  # Close the FITS file after processing
 
