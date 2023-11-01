@@ -643,10 +643,9 @@ def calc_logl_injred(data_obj, kind_obj, planet, Kp_array, corrRV, n_pcas, wave_
 #                     print('v',v)
                     hm.print_static('         N_pca = {}, Kp = {}/{} = {:.2f}, File = {}/{}, RV = {}/{}  '.format(\
                                              n_pc, i+1,len(Kp_array),Kpi, f+1, models.shape[0], v+1,corrRV.size))
+      
+                    velocities = vrad + vrp_orb - vr_orb + RV_const
 
-                    Kp_scale=1
-                    velocities = vrad + vrp_orb - vr_orb * Kp_scale + RV_const
-                    # [vrad, vrp_orb-vr_orb, RV_const]
                     model_seq = gen_model_sequence_noinj(velocities, 
                                          wave, sep, pca, int(params[5]),
                                          planet, wave_mod[20:-20], specMod[20:-20], 
