@@ -12,6 +12,8 @@ import astropy.constants as const
 from astropy.convolution import convolve, Gaussian1DKernel
 from astropy.table import Table
 
+from astropy.coordinates import EarthLocation, SkyCoord
+
 from .list_of_dict import *
 from . import orbite as o
 from . import transpec as ts
@@ -96,8 +98,10 @@ igrins_zoe['airmass'] = 'AMSTART'
 # igrins_zoe['telaz'] = 'TELRA'
 igrins_zoe['adc1'] = 'NADCS'
 igrins_zoe['adc2'] = 'NADCS'
-igrins_zoe['bjd'] = 'JD-OBS'
+# igrins_zoe['bjd'] = 'BJD-OBS'
 igrins_zoe['mjd'] = 'MJD-OBS'
+igrins_zoe['date'] = 'DATE-OBS'
+igrins_zoe['jd'] = 'JD-OBS'
 igrins_zoe['exptime'] = 'EXPTIMET'
 
 # dictionary with instrument-DRS names
@@ -424,75 +428,124 @@ def read_all_sp_igrins(path, file_list, blaze_path=None, input_type='data'):
 
 
 # a very slight modification of the spirou function: the wave solution is now in the second extension of the wave file
-def read_all_sp_nirps_apero(path, file_list, wv_default=None, blaze_default=None,
-                            blaze_path=None, debug=False, ver06=False, cheby=False):
+# def read_all_sp_nirps_apero(path, file_list, wv_default=None, blaze_default=None,
+#                             blaze_path=None, debug=False, ver06=False, cheby=False):
+#     """
+#     Read all spectra
+#     Must have a list with all filename to read
+#     """
+
+#     headers, count, wv, blaze = list_of_dict([]), [], [], []
+#     blaze_path = blaze_path or path
+
+#     headers_princ = list_of_dict([])
+#     filenames = []
+#     blaze0 = None
+
+#     path = Path(path)
+#     blaze_path = Path(blaze_path)
+#     file_list = Path(file_list)
+
+#     with open(path / file_list) as f:
+
+#         for file in f:
+#             filename = file.split('\n')[0]
+
+#             if debug:
+#                 print(filename)
+
+#             filenames.append(filename)
+#             hdul = fits.open(path / Path(filename))
+
+#             if ver06 is False:  # --- for V0.6 data ---
+#                 header = hdul[0].header
+#                 image = hdul[1].data
+#             else:
+#                 header = hdul[0].header
+#                 image = hdul[0].data
+
+#             headers.append(header)
+#             count.append(image)
+
+#             try:
+#                 print("Trying to get wave solution from file...1")
+#                 wv_file = wv_default or hdul[0].header['WAVEFILE']
+#                 with fits.open(path / Path(wv_file)) as f:
+#                     wvsol = f[1].data
+#             except (KeyError, FileNotFoundError) as e:
+#                 print("Trying to get wave solution from file...2")
+#                 if cheby is False:
+#                     wvsol = fits2wave(image, header)
+#                 else:
+#                     wvsol = fits2wavenew(image, header)
+
+#             #                 if debug:
+#             #                     print(wvsol)
+
+#             #                 if blaze0 is None:
+            
+#             try:
+#                 blaze_file = blaze_default or header['CDBBLAZE']
+#             except KeyError:
+#                 blaze_file = header['CDBBLAZE']
+                
+#             if ver06 is False:
+#                 blaze0 = fits.getdata(blaze_path / Path(blaze_file), ext=1)
+#             else:
+#                 with fits.open(blaze_path / Path(blaze_file)) as f:
+#                     #                         header = fits.getheader(filename, ext=0)
+#                     blaze0 = f[0].data
+#             #                         print(blaze)
+#             blaze.append(blaze0)
+
+#             wv.append(wvsol / 1000)
+
+#     return headers, np.array(wv), np.array(count), np.array(blaze), filenames
+
+def read_all_sp_nirps_apero(path, file_list, debug=False):
     """
-    Read all spectra
-    Must have a list with all filename to read
+    Read all NIRPS APERO spectra (self-contained WaveA & BlazeA version)
     """
 
     headers, count, wv, blaze = list_of_dict([]), [], [], []
-    blaze_path = blaze_path or path
-
     headers_princ = list_of_dict([])
     filenames = []
-    blaze0 = None
 
     path = Path(path)
-    blaze_path = Path(blaze_path)
     file_list = Path(file_list)
 
     with open(path / file_list) as f:
 
         for file in f:
-            filename = file.split('\n')[0]
+            filename = file.strip()
 
             if debug:
                 print(filename)
 
             filenames.append(filename)
-            hdul = fits.open(path / Path(filename))
 
-            if ver06 is False:  # --- for V0.6 data ---
-                header = hdul[0].header
-                image = hdul[1].data
-            else:
-                header = hdul[0].header
-                image = hdul[0].data
+            with fits.open(path / filename) as hdul:
 
-            headers.append(header)
-            count.append(image)
+                # header = hdul[0].header
+                header = hdul[1].header
 
-            try:
-                wv_file = wv_default or hdul[0].header['WAVEFILE']
-                with fits.open(path / Path(wv_file)) as f:
-                    wvsol = f[1].data
-            except (KeyError, FileNotFoundError) as e:
-                if cheby is False:
-                    wvsol = fits2wave(image, header)
-                else:
-                    wvsol = fits2wavenew(image, header)
-            #                 if debug:
-            #                     print(wvsol)
+                # --- Read directly from extensions ---
+                flux = hdul["FluxA"].data        # (4088, 75)
+                wvsol = hdul["WaveA"].data       # (4088, 75)
+                blaze0 = hdul["BlazeA"].data     # (4088, 75)
 
-            #                 if blaze0 is None:
-            try:
-                blaze_file = blaze_default or header['CDBBLAZE']
-            except KeyError:
-                blaze_file = header['CDBBLAZE']
+                headers.append(header)
+                count.append(flux)
+                wv.append(wvsol)        # already wavelength solution
+                blaze.append(blaze0)
 
-            if ver06 is False:
-                blaze0 = fits.getdata(blaze_path / Path(blaze_file), ext=1)
-            else:
-                with fits.open(blaze_path / Path(blaze_file)) as f:
-                    #                         header = fits.getheader(filename, ext=0)
-                    blaze0 = f[0].data
-            #                         print(blaze)
-            blaze.append(blaze0)
-
-            wv.append(wvsol / 1000)
-
-    return headers, np.array(wv), np.array(count), np.array(blaze), filenames
+    return (
+        headers,
+        np.array(wv),
+        np.array(count),
+        np.array(blaze),
+        filenames,
+    )
 
 def read_all_sp_nirps_geneva(path, file_list, wv_default=None, blaze_default=None,
                              blaze_path=None, debug=False, cheby=False):
@@ -902,6 +955,7 @@ class Observations():
                             CADC=self.CADC, headers_image=new_headers_im, headers_tellu=new_headers_tl,
                             instrument=self.instrument_name)
     
+
     # switched hard '49' value to self.nord
     # call instrument dictionary for problematic header keys
     def calc_sequence(self, plot=True, sequence=None, K=None, uncorr=False, iin=False,
@@ -915,20 +969,27 @@ class Observations():
         p = self.planet
         # self.headers[0]['VERSION']
         self.n_spec, self.nord, self.npix = self.count.shape
+
+        # print("HEADER is ", self.headers)
+
         
         if sequence is None:
-            
+            print('=====**')
             if self.CADC is False:
                 if time_type == 'BJD':
+                    print('BJDTIMETIMETIMETIMETIMETIMETIMETIME')
                     self.t_start = Time(np.array(self.headers.get_all(self.instrument['bjd'])[0], dtype='float'),
                                 format='jd').jd.squeeze()# * u.d
+                    # self.t_start = 
+                    
                 # TODO check for start, end or mid mjd keys for instruments
                 # or take mjd + exptime / 2
                 elif time_type == 'MJD':
+                    print('MJDTIMETIMETIMETIMETIMETIMETIMETIME')
                     self.t_start = Time((np.array(self.headers.get_all('MJDATE')[0], dtype='float') + \
                                         np.array(self.headers.get_all('MJDEND')[0], dtype='float')) / 2, 
                                 format='jd').jd.squeeze()# * u.d
-                    
+
                 try:
                     self.SNR = np.ma.masked_invalid([np.array(self.headers.get_all('EXTSN'+'{:03}'.format(order))[0],
                                 dtype='float') for order in range(self.nord)]).T
@@ -956,10 +1017,13 @@ class Observations():
 #                 self.t_start = Time(obs_date).jd * u.d
 #                 self.t_start = Time(np.array(self.headers_image.get_all('BJD')[0], dtype='float'), 
 #                                 format='jd').jd.squeeze() * u.d
+                print('===============') 
                 if time_type == 'BJD':
+                    print('elseBJDTIMETIMETIMETIMETIMETIMETIMETIME')
                     self.t_start = Time(np.array(self.headers_image.get_all(self.instrument['bjd'])[0], dtype='float'),
                                 format='jd').jd.squeeze() #* u.d
                 elif time_type == 'MJD':
+                    print('MJDTIMETIMETIMETIMETIMETIMETIMETIME')
                     self.t_start = Time((np.array(self.headers_image.get_all('MJDATE')[0], dtype='float') + \
                                         np.array(self.headers_image.get_all('MJDEND')[0], dtype='float')) / 2,
                                 format='jd').jd.squeeze() #* u.d
@@ -1163,7 +1227,7 @@ class Observations():
     def build_trans_spec(self, flux=None, params=None, n_comps=None, 
                          change_ratio=False, change_noise=False, ratio_recon=False, 
                          clip_ts=None, clip_ratio=None, fast=False, poly_time=None, **kwargs):
-        
+
         """
         Compute the transmission/emission spectrum of the planet
         """
@@ -2034,8 +2098,10 @@ def load_single_sequences(filename, name, path='',
     tr.noise = np.ma.array(data_tr['noise'], mask=data_tr['mask_noise'])
     tr.N = np.ma.array(data_tr['N'], mask=data_tr['mask_N'])
 
+
     tr.t_start = data_tr['t_start']
     tr.t = data_tr['t_start'] * u.d
+
     try:
         tr.dt = data_tr['dt']*u.s
     except KeyError:

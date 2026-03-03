@@ -18,6 +18,8 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 import matplotlib as mpl
 mpl.rc('pdf', fonttype = 42) 
+
+from matplotlib.colors import PowerNorm
     
 class Correlations():
 
@@ -174,7 +176,7 @@ class Correlations():
         snr = []
         courbe = []
         
-        fig,ax = plt.subplots(1,2, figsize=(10,4))
+        fig,ax = plt.subplots(1,2, figsize=(10,4), dpi=300)
         for i in range(len(self.n_pcas)):
             couleur = (0.5,0.1,i/len(self.n_pcas))
             
@@ -930,7 +932,7 @@ class Correlations():
     def plot_PRF(self, tr, interp_grid=None, ccf=None, orders=None, RV=0., icorr=None, split_fig=[0], peak_center=None,
                      hlines=None, texts=None, kind='logl_corr', index=None, snr_1d=None, labels=None, clim=None, 
                      path_fig='', fig_name=None, extension='.pdf', id_pc=None, map_kind='snr', debug=False, remove_mean=False,
-                 minus_kp=False, figwidth=10):
+                 minus_kp=False, figwidth=10, sys_RV_correct=0):
 
 #         if ccf is None:
 #             if kind == "shift":
@@ -1058,7 +1060,7 @@ class Correlations():
                 height.append(np.sum(tr.dt[id_range[i][0]:id_range[i][1]]).to(u.h).value)
             height.append(height[0]/2)
 
-            fig = plt.figure(constrained_layout=True, figsize=(figwidth,8))
+            fig = plt.figure(constrained_layout=True, figsize=(figwidth,8), dpi=300)
             gs = fig.add_gridspec(len(split_fig), 3, width_ratios=[3, 3, 1.3], height_ratios=height)
 
             ax_map = []
@@ -1071,7 +1073,7 @@ class Correlations():
 
             ax_snr = fig.add_subplot(gs[-1, :-1], sharex=ax_map[0])  
         else:
-            fig = plt.figure(constrained_layout=True, figsize=(10,6))
+            fig = plt.figure(constrained_layout=True, figsize=(10,6), dpi=300)
             gs = fig.add_gridspec(2, 2, width_ratios=[3, 1.1], 
                                   height_ratios=[3, 1])
             ax_map = fig.add_subplot(gs[0, :-1])
@@ -1081,6 +1083,7 @@ class Correlations():
         berv_rv = -tr.vrp-tr.mid_vrp-tr.RV_sys-(tr.mid_vr+tr.vr)-(tr.mid_berv+tr.berv)
 
         if len(split_fig) > 1:
+            print("==========") # Zoe added to check which statement is executed
             for i in range(len(split_fig))[:-1]:
         #         print(i)
                 im = ax_map[i].pcolormesh(x, y[i], z[i] , cmap='plasma', rasterized=True,
@@ -1116,14 +1119,16 @@ class Correlations():
             ax_map[0].set_ylabel(r'Orbital Phase', fontsize=16, y=-0.2*(len(split_fig)-1))
             
         else:
+            print("++++++")
             ax_map.set_ylabel(r'Orbital Phase', fontsize=16)
-            im = ax_map.pcolormesh(x, y, z , cmap='plasma', rasterized=True)
+            im = ax_map.pcolormesh(x-sys_RV_correct, y, z , cmap='plasma', rasterized=True)
+            # im = ax_map.pcolormesh(x, y, z , cmap='plasma', norm=PowerNorm(gamma=2.0), rasterized=True)
             ax_map.plot(np.ones_like(y)[tr.iOut]*RV, y[tr.iOut],'k.', alpha=0.2)
-            ax_map.axvline(0, linestyle=':', color='black', alpha=0.8)
-            if minus_kp is False:
-                ax_map.plot(berv_rv, y, '--', color='darkred')
-            else:
-                ax_map.plot(berv_rv[::-1], y, '--', color='darkred')
+            ax_map.axvline(0, linestyle='--', color='black', alpha=0.8)
+            # if minus_kp is False: # Zoe commented
+            #     ax_map.plot(berv_rv, y, '--', color='darkred')
+            # else:
+            #     ax_map.plot(berv_rv[::-1], y, '--', color='darkred')
             if clim is not None:
                 im.set_clim(clim[0],clim[1])
 
@@ -1180,13 +1185,46 @@ class Correlations():
             labels = [None]
             if id_pc is not None:
                 snr_1d = [self.npc_snr[id_pc]]
+                # print('snr_1d : ', self.npc_snr[id_pc])
             else:
                 snr_1d = [self.snr]
 
+        # Zoe added to normalize the SNR signal (noise to 3 sigma)
+        correct_grid = interp_grid-sys_RV_correct
+        snr_1d_array = np.array(snr_1d)
+        snr_1d_array = np.squeeze(snr_1d_array)
+        mask = (correct_grid >= -20) & (correct_grid <= 20) # previous threshold = 50
+        unmasked_snr_1d = snr_1d_array[~mask]  # Get unmasked values
+
+        # Calculate the standard deviation of the unmasked snr_i
+        std_unmasked_snr_1d = np.std(unmasked_snr_1d)
+        print('changed.....')
+        print('Standard deviation of the unmasked snr_1d : ', std_unmasked_snr_1d)
+
+        # Divide all original snr_i by the standard deviation
+        normalized_snr_1d = snr_1d_array / std_unmasked_snr_1d
+        # print('Original SNR is: ', snr_1d)
+        # print('Normalized SNR is: ', normalized_snr_1d)
+        print('Max original SNR is: ', np.max(snr_1d))
+        print('Max normalized SNR is: ', np.max(normalized_snr_1d))
+
+        # ========================
+
         for i,snr_i in enumerate(snr_1d):
-            ax_snr.plot(interp_grid, snr_i, label=labels[i])
+            # ax_snr.plot(interp_grid-sys_RV_correct, snr_i, label=labels[i]) # Zoe added sys_RV_correct to the function for correcting the systemic velocity of 23 km/s of CoRoR-2b
+            ax_snr.plot(interp_grid-sys_RV_correct, normalized_snr_1d, label=labels[i])
 
         ax_snr.set_xlabel(r'$v_{\rm rad}$ (km s$^{-1}$)', fontsize=16)
+
+        # Zoe
+        max_snr_index = np.argmax(snr_1d)
+        max_x = x[max_snr_index]
+        print(f'Max S/N {np.max(snr_1d)} at RV {max_x}')
+        ax_snr.axvline(max_x-sys_RV_correct, linestyle=':', color='b', alpha=0.7) 
+        ax_snr.axhline(3, linestyle='--', color='grey', alpha=0.6)
+        ax_snr.axhline(-3, linestyle='--', color='grey', alpha=0.6)
+        ax_map.axvline(max_x-sys_RV_correct, linestyle=':', color='b', alpha=0.7)
+
         ax_snr.axhline(0, linestyle=':', color='k', alpha=0.5)
         ax_snr.set_ylabel(r'S/N', fontsize=13)
         if len(labels) > 1:
@@ -1203,8 +1241,8 @@ class Correlations():
         ax_snr.tick_params(axis='both', which='major', labelsize=12)
 
 
-        fig.subplots_adjust(hspace=0.05, wspace=0.03)
-        # fig.tight_layout()
+        # fig.subplots_adjust(hspace=0.01, wspace=0.01)
+        fig.tight_layout()
         
         if fig_name is not None:
             fig.savefig(path_fig +'fig_CCF_2D_'+fig_name+'.pdf')#, rasterize=True)

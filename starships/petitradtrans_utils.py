@@ -145,7 +145,8 @@ def select_mol_list(list_mols, list_values=None, kind_res='low',
         'Ti': 'Ti',
         'V': 'V',
         'VII': 'V+',
-        'Y': 'Y',      
+        'Y': 'Y',  
+        'SiO': 'SiO_main_iso',    
     })
 
     species_linelists['low'] = OrderedDict({

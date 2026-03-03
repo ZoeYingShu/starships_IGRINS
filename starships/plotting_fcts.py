@@ -28,6 +28,8 @@ retrieval_plot_labels = { 'H2O': r"$\log_{10}$ H$_2$O",
                           'C2H2': r"$\log_{10}$ C$_2$H$_2$",
                           'HCN': r"$\log_{10}$ HCN",
                           'OH': r"$\log_{10}$ OH",
+                          'CH4': r"$\log_{10}$ CH$_4$",
+                          'SiO': r"$\log_{10}$ SiO",
                           'H-': r"$\log_{10}$ H$^-$",
                           'temp': r"$T_{\rm P}$",
                           'cloud': r"$\log_{10}P_{clouds}$",
@@ -770,7 +772,72 @@ def plot_all_orders_spectra(tr, flux=None):
                         color=fg_color)
 
 import matplotlib as mpl        
+
+
+# ============ Zoe =================
+# add functions to deal with the gap
+
+from scipy.signal import find_peaks
+# from starships.plotting_fcts import _get_fig_and_ax_inputs
+from scipy.interpolate import interp1d
+
+def find_sequence_gaps(sequence_array, min_diff=1., prominence=0.5, find_peaks_kwargs=None):
+    """Automatically find the index of gaps in sequence.
+    This is done by finding the peaks in the differences."""
+    
+    if find_peaks_kwargs is None:
+        find_peaks_kwargs = dict()
+
+    diff = np.diff(sequence_array)
+
+    # Normalise
+    if min_diff is not None:
+        diff = diff * min_diff / diff.min()
+    
+    # Find peaks in the difference
+    idx_steps, properties = find_peaks(diff, prominence=prominence, **find_peaks_kwargs)
+    
+    return np.array(idx_steps), properties
+
+def pcolormesh_ts(x_plot, y_plot, z_map, fig=None, ax=None, debug_plot=False, **kwargs):
+
+    # Find gaps position and length (prominence)
+    idx_gaps, properties = find_sequence_gaps(y_plot)
+    # gap len is in index number, not the actual values of y_plot
+    gap_len = np.round(properties['prominences']).astype(int) - 1
+
+    # Fill the gaps in the time dependend parameter
+    dy_plot = np.diff(y_plot)
+    fill_values = [y_plot[idx] + (n + 1) * dy_plot[idx]/(g_len + 1) 
+                   for idx, g_len in zip(idx_gaps, gap_len)
+                   for n in range(g_len)]
+    fill_idx = np.repeat(idx_gaps + 1, gap_len)
+    y_filled = np.insert(y_plot, fill_idx, fill_values)
+    
+    # Fill the image with nans
+    z_map_filled = np.insert(z_map, fill_idx, np.nan, axis=0)
+    
+    
+    # PLOTS
+    
+    # Debug plot
+    if debug_plot:
+        fig_debug, ax_debug = plt.subplots()
+        y_filled_nan = np.insert(y_plot, np.repeat(idx_gaps+1, gap_len), np.repeat(np.full(len(gap_len), np.nan), gap_len))
+
+        ax_debug.plot(y_filled_nan, "o", label="with gaps")
+        ax_debug.plot(y_filled, '.', label="gaps filled")
+
         
+    # Main plot
+    fig, ax = _get_fig_and_ax_inputs(fig, ax)
+    out = ax.pcolormesh(x_plot, y_filled, z_map_filled, **kwargs)
+    
+    return out
+
+
+
+  
 def plot_steps(tr, iord, xlim=None, masking_limit=None, id_spec=0, fig_name='', 
                cmap=None, bad_color='red', path_fig=None):
     
@@ -781,7 +848,7 @@ def plot_steps(tr, iord, xlim=None, masking_limit=None, id_spec=0, fig_name='',
 
     fig,(ax00,ax0,ax01,ax1,ax2,ax3,ax4) = plt.subplots(7,1, sharex=True, 
                                          gridspec_kw = {'height_ratios':[1.,1.,1.,1.,1.,1.,1.]},
-                                        figsize=(13,16))
+                                        figsize=(13,19),dpi=300)
     uncorr_fl = tr.uncorr/(tr.blaze/np.nanmax(tr.blaze, axis=-1)[:,:,None])
     ax00.plot(tr.wv[iord], (uncorr_fl[id_spec,iord]/uncorr_fl[id_spec,iord].mean(axis=-1)[None]).T  + 0.4,
               'k', alpha=1, label='Uncorrected Flux')
@@ -799,10 +866,12 @@ def plot_steps(tr, iord, xlim=None, masking_limit=None, id_spec=0, fig_name='',
     if masking_limit is not None:
         ax00.axhline(masking_limit, color='blue', alpha=0.4, label='Tellu. Masking limit', linestyle=':')
 #     ax00.plot(tr.wv[iord], tr.mast_out[iord],'r', label='Master Out')
-    ax00.legend(loc='lower left')
+    ax00.legend(loc='lower right')
 #     ax00.set_title('A) Mean SNR = {:.2f}'.format(45, tr.SNR[:,iord].mean()))
     ax00.set_ylabel('Normalized\nFlux',fontsize=12)
     ax00.set_ylim(0.,2.1)
+    ax00.text(tr.wv[iord][40], 1.915,'A) Spectra of Order {}'.format(iord),
+            fontsize = 12, bbox ={'facecolor':'white', 'alpha':0.8})
     
     divider00 = make_axes_locatable(ax00)
     cax00 = divider00.append_axes('right', size='3%', pad=0.05)
@@ -880,7 +949,7 @@ def plot_steps(tr, iord, xlim=None, masking_limit=None, id_spec=0, fig_name='',
     cax = divider.append_axes('right', size='3%', pad=0.05)
     cbar0 = fig.colorbar(im1,ax=ax1, cax=cax)
 #     ax1.set_title('D) Masked and Normalized Flux (Shifted to Star Rest Frame)')
-    ax1.text(tr.wv[iord][40], tr.phase[-6], 'D) Normalized Flux (Shifted to Pseudo SRF)',
+    ax1.text(tr.wv[iord][40], tr.phase[-6], 'D) Normalized Flux (Shifted to SRF)',
              fontsize = 12, bbox ={'facecolor':'white', 'alpha':0.8})
 
     im2 = ax2.pcolormesh(tr.wv[iord], tr.phase, tr.fl_norm_mo[:,iord], cmap=cmap, rasterized=True)#, vmin=0.85, vmax=1.08)
@@ -895,24 +964,26 @@ def plot_steps(tr, iord, xlim=None, masking_limit=None, id_spec=0, fig_name='',
     ax2.text(tr.wv[iord][40], tr.phase[-6],'E) Normalized to the Continuum Flux',
              fontsize = 12, bbox ={'facecolor':'white', 'alpha':0.8})
 
-    im3 = ax3.pcolormesh(tr.wv[iord], tr.phase, tr.spec_trans[:,iord], cmap=cmap, rasterized=True, vmin=0.955, vmax=1.035)
+    # im3 = ax3.pcolormesh(tr.wv[iord], tr.phase, tr.spec_trans[:,iord], cmap=cmap, rasterized=True, vmin=0.955, vmax=1.035)
+    im3 = pcolormesh_ts(tr.wv[iord], tr.phase, tr.spec_trans[:, iord],fig=fig, ax=ax3, cmap=cmap, rasterized=True, vmin=0.955, vmax=1.035)
     ax3.axhline(tr.phase[tr.iIn[-1]], alpha=0.2, color='blue')
     ax3.axhline(tr.phase[tr.iIn[0]], alpha=0.2, color='blue')
     divider = make_axes_locatable(ax3)
     cax = divider.append_axes('right', size='3%', pad=0.05)
     fig.colorbar(im3,ax=ax3, cax=cax)
 #     ax3.set_title('F) Transmission Spectrum')
-    ax3.text(tr.wv[iord][40], tr.phase[-6], 'F) Transmission Spectrum',
+    ax3.text(tr.wv[iord][40], tr.phase[-6], 'F) Planet Spectrum',
              fontsize = 12, bbox ={'facecolor':'white', 'alpha':0.8})
 
-    im4 = ax4.pcolormesh(tr.wv[iord], tr.phase, tr.final[:,iord], cmap=cmap, rasterized=True, vmin=0.955-1, vmax=1.035-1)  
+    # im4 = ax4.pcolormesh(tr.wv[iord], tr.phase, tr.final[:,iord], cmap=cmap, rasterized=True, vmin=0.955-1, vmax=1.035-1) 
+    im4 = pcolormesh_ts(tr.wv[iord], tr.phase, tr.final[:, iord], fig=fig, ax=ax4, cmap=cmap, rasterized=True, vmin=0.955 - 1, vmax=1.035 - 1) 
     ax4.axhline(tr.phase[tr.iIn[-1]], alpha=0.2, color='blue')
     ax4.axhline(tr.phase[tr.iIn[0]], alpha=0.2, color='blue')
     divider = make_axes_locatable(ax4)
     cax = divider.append_axes('right', size='3%', pad=0.05)
     cbar1 = fig.colorbar(im4,ax=ax4, cax=cax)
 #     ax4.set_title('G) PCA-Corrected Transmission Spectrum ({} PC)'.format(tr.params[5]))
-    ax4.text(tr.wv[iord][40], tr.phase[-6], 'G) PCA-Corrected Transmission Spectrum ({} PCs)'.format(tr.params[5]),
+    ax4.text(tr.wv[iord][40], tr.phase[-6], 'G) PCA-Corrected Planet Spectrum ({} PCs)'.format(tr.params[5]),
              fontsize = 12, bbox ={'facecolor':'white', 'alpha':0.8})
 
 #     ax4.plot(tr.wv[iord][2044] * (1+tr.vrp/const.c), tr.phase)
@@ -1690,62 +1761,208 @@ def plot_logl_grid(logl_grid, n_pcas, cases, cond, pCloud, corrRV0, sig='with', 
 
 
 
-def plot_airmass(list_tr, markers=['o','s','d'], 
-                colors=['darkblue','dodgerblue','darkorange'], fig_name='', path_fig=None):
+# def plot_airmass(list_tr, markers=['o','s','d'], 
+#                 colors=['darkblue','dodgerblue','darkorange'], fig_name='', path_fig=None):
 
-    plt.figure(figsize=(8,3.5))
+#     plt.figure(figsize=(8,4), dpi=200)
+
+#     for i,tr in enumerate(list_tr):
+#         plt.plot(tr.phase, tr.AM,'-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1))
+
+#     phase_t1 = np.min([tr.phase[tr.iIn[0]] for tr in list_tr])
+#     phase_t2 = np.min([tr.phase[tr.total[0]] for tr in list_tr])
+#     phase_t3 = np.max([tr.phase[tr.total[-1]] for tr in list_tr])
+#     phase_t4 = np.max([tr.phase[tr.iIn[-1]] for tr in list_tr])
+
+#     # plt.axvspan(phase_t1, phase_t4, alpha=0.2) # label='Ingress/Egress'
+#     # plt.axvspan(phase_t2, phase_t3, alpha=0.2)
+#     # plt.axvspan(phase_t2, phase_t2, alpha=0.4) # label='Total Transit'
+
+#     plt.ylabel('Airmass', fontsize=16)
+#     plt.xlabel(r'Orbital phase ($\phi$)', fontsize=16)
+#     # plt.legend(loc='upper left', fontsize=12)
+#     plt.tight_layout()
+
+#     if path_fig is not None:
+#         plt.savefig(path_fig+'fig_airmass_{}.pdf'.format(fig_name))
+
+#     fig, ax = plt.subplots(2,1, figsize=(8,8))
+    
+#     hband = a.bands(tr.wv,'h')[2:-2]
+    
+#     for i,tr in enumerate(list_tr):
+#         ax[0].scatter(np.mean(tr.wv,axis=-1).T, np.nanmean(tr.SNR,axis=0).T,
+#                    marker=markers[i], color=colors[i]) # '-', label='Transit {}'.format(i+1)
+
+
+#     ax[0].set_ylabel('Mean S/N\nper order', fontsize=16)
+#     ax[0].set_xlabel(r'Wavelength ($\mu$m)', fontsize=16)
+#     # ax[0].axvspan(np.mean(tr.wv,axis=-1)[28], np.mean(tr.wv,axis=-1)[36], alpha=0.2, color='darkorange',label='H-band')
+#     # ax[0].legend(loc='upper left', fontsize=12) #, bbox_to_anchor=(0.9, 0.71)
+
+#     for i,tr in enumerate(list_tr):
+#         ax[1].plot(tr.phase, np.nanmean(tr.SNR[:, hband],axis=-1), marker=markers[i], color=colors[i]) # '-'
+
+
+#     ax[1].set_ylabel('Mean H-band S/N\nper exposure', fontsize=16)
+#     ax[1].set_xlabel(r'Orbital phase ($\phi$)', fontsize=16)
+
+#     # ax[1].axvspan(phase_t1, phase_t4, alpha=0.2) # label='Ingress/Egress'
+#     # ax[1].axvspan(phase_t2, phase_t3, alpha=0.2)
+#     # ax[1].axvspan(phase_t2, phase_t2, alpha=0.4) # label='Total Transit'
+
+#     # ax[1].legend(loc='best', fontsize=12) #, bbox_to_anchor=(0.9, 0.71)
+
+#     plt.tight_layout()
+
+#     if path_fig is not None:
+#         plt.savefig(path_fig+'fig_SNR_{}.pdf'.format(fig_name))
+        
+            
+
+def plot_airmass(list_tr, markers=['o','s','d'], 
+                colors=['darkblue','dodgerblue','darkorange'], fig_name='', path_fig=None, gap_start=None, gap_end=None):
+
+    # plt.figure(figsize=(8,4), dpi=200)
+    fig, ax = plt.subplots(3,1, figsize=(8,9), dpi=300)
 
     for i,tr in enumerate(list_tr):
-        plt.plot(tr.phase, tr.AM,'-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1))
+        ax[0].plot(tr.phase, tr.AM,'-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1))
 
-    phase_t1 = np.min([tr.phase[tr.iIn[0]] for tr in list_tr])
-    phase_t2 = np.min([tr.phase[tr.total[0]] for tr in list_tr])
-    phase_t3 = np.max([tr.phase[tr.total[-1]] for tr in list_tr])
-    phase_t4 = np.max([tr.phase[tr.iIn[-1]] for tr in list_tr])
+ 
+    ax[0].set_ylabel('Airmass', fontsize=15)
+    ax[0].set_xlabel(r'Orbital phase ($\phi$)', fontsize=15)
+    # plt.legend(loc='upper left', fontsize=12)
 
-    plt.axvspan(phase_t1, phase_t4, alpha=0.2, label='Ingress/Egress')
-    plt.axvspan(phase_t2, phase_t3, alpha=0.2)
-    plt.axvspan(phase_t2, phase_t2, alpha=0.4, label='Total Transit')
-
-    plt.ylabel('Airmass', fontsize=16)
-    plt.xlabel(r'Orbital phase ($\phi$)', fontsize=16)
-    plt.legend(loc='upper left', fontsize=12)
-    plt.tight_layout()
-
-    if path_fig is not None:
-        plt.savefig(path_fig+'fig_airmass_{}.pdf'.format(fig_name))
-
-    fig, ax = plt.subplots(2,1, figsize=(9,8))
     
     hband = a.bands(tr.wv,'h')[2:-2]
     
     for i,tr in enumerate(list_tr):
-        ax[0].plot(np.mean(tr.wv,axis=-1).T, np.nanmean(tr.SNR,axis=0).T,
-                   '-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1))
+        ax[2].scatter(np.mean(tr.wv,axis=-1).T, np.nanmean(tr.SNR,axis=0).T,
+                   marker=markers[i], color=colors[i]) # '-', label='Transit {}'.format(i+1)
 
 
-    ax[0].set_ylabel('Mean S/N\nper order', fontsize=16)
-    ax[0].set_xlabel(r'Wavelength ($\mu$m)', fontsize=16)
-    # ax[0].axvspan(np.mean(tr.wv,axis=-1)[28], np.mean(tr.wv,axis=-1)[36], alpha=0.2, color='darkorange',label='H-band')
-    ax[0].legend(loc='upper left', fontsize=12) #, bbox_to_anchor=(0.9, 0.71)
+    ax[2].set_ylabel('Mean S/N\nper order', fontsize=15)
+    ax[2].set_xlabel(r'Wavelength ($\mu$m)', fontsize=15)
+    
 
     for i,tr in enumerate(list_tr):
-        ax[1].plot(tr.phase, np.nanmean(tr.SNR[:, hband],axis=-1),'-', marker=markers[i], color=colors[i])
+        ax[1].plot(tr.phase, np.nanmean(tr.SNR[:, hband],axis=-1), marker=markers[i], color=colors[i]) # '-'
 
+    
+    ax[1].set_ylabel('Mean H-band S/N\nper exposure', fontsize=15)
+    ax[1].set_xlabel(r'Orbital phase ($\phi$)', fontsize=15)
+    
 
-    ax[1].set_ylabel('Mean H-band S/N\nper exposure', fontsize=16)
-    ax[1].set_xlabel(r'Orbital phase ($\phi$)', fontsize=16)
-
-    ax[1].axvspan(phase_t1, phase_t4, alpha=0.2, label='Ingress/Egress')
-    ax[1].axvspan(phase_t2, phase_t3, alpha=0.2)
-    ax[1].axvspan(phase_t2, phase_t2, alpha=0.4, label='Total Transit')
-
-    ax[1].legend(loc='best', fontsize=12) #, bbox_to_anchor=(0.9, 0.71)
+    plt.subplots_adjust(hspace=0.5)
+    plt.tight_layout()
 
     if path_fig is not None:
         plt.savefig(path_fig+'fig_SNR_{}.pdf'.format(fig_name))
+
+
+def plot_airmass(list_tr, markers=['o','s','d'], 
+                colors=['darkblue','dodgerblue','darkorange'], fig_name='', path_fig=None, gap_start=None, gap_end=None):
+
+    # plt.figure(figsize=(8,4), dpi=200)
+    fig, (ax1, ax2) = plt.subplots(2, figsize=(6.5,5), dpi=300, sharex=True)
+
+    for i,tr in enumerate(list_tr):
+        ax1.plot(tr.phase, tr.AM,'-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1), markersize=5)
+        if gap_start is not None and gap_end is not None:  # Check if both gap_start and gap_end are not None
+            ax1.axvspan(gap_start, gap_end, alpha=0.2)
+ 
+    ax1.set_ylabel('Airmass', fontsize=14)
+    # ax1.set_xlabel(r'Orbital phase ($\phi$)', fontsize=15)
+    # plt.legend(loc='upper left', fontsize=12)
+    
+    hband = a.bands(tr.wv,'h')[2:-2]
+    
+    for i,tr in enumerate(list_tr):
+        ax2.plot(tr.phase, np.nanmean(tr.SNR[:, hband],axis=-1), marker=markers[i], color=colors[i], markersize=5) # '-'
+        if gap_start is not None and gap_end is not None:  # Check if both gap_start and gap_end are not None
+            ax2.axvspan(gap_start, gap_end, alpha=0.2)
+
+    ax2.set_ylabel('Mean H-band S/N\nper exposure', fontsize=14)
+    ax2.set_xlabel(r'Orbital phase ($\phi$)', fontsize=14)
+    
+    # plt.subplots_adjust(hspace=0.5)
+    plt.tight_layout()
+
+    fig2, ax3 = plt.subplots(figsize=(6.5,2.5), dpi=300)
+    
+    for i,tr in enumerate(list_tr):
+        ax3.scatter(np.mean(tr.wv,axis=-1).T, np.nanmean(tr.SNR,axis=0).T,
+                   marker=markers[i], color=colors[i], s=18) # '-', label='Transit {}'.format(i+1)
         
-            
+        ax3.axvspan(1.49, 1.80, color='springgreen', alpha=0.2)
+        ax3.axvspan(1.96, 2.46, color='orange', alpha=0.2)
+
+        ax3.annotate('H band', xy=(1.49 + (1.80 - 1.49) / 2, ax3.get_ylim()[0]), 
+             xytext=(5, 18), textcoords='offset points', ha='center', va='top', color='forestgreen')
+
+        # Annotate the second shade with 'K band'
+        ax3.annotate('K band', xy=(1.96 + (2.46 - 1.96) / 2, ax3.get_ylim()[0]), 
+             xytext=(5, 18), textcoords='offset points', ha='center', va='top', color='darkgoldenrod')
+
+
+    ax3.set_ylabel('Mean S/N\nper order', fontsize=14)
+    ax3.set_xlabel(r'Wavelength ($\mu$m)', fontsize=14)
+
+    if path_fig is not None:
+        plt.savefig(path_fig+'fig_SNR_{}.pdf'.format(fig_name))
+
+# def plot_airmass(list_tr, markers=['o','s','d'], 
+#                 colors=['darkblue','dodgerblue','darkorange'], fig_name='', path_fig=None, gap_start=None, gap_end=None):
+
+#     fig, (ax1, ax2) = plt.subplots(2, figsize=(7,6), dpi=300, sharex=True)
+
+#     for i,tr in enumerate(list_tr):
+#         ax1.plot(tr.phase, tr.AM,'-', marker=markers[i], color=colors[i], label='Transit {}'.format(i+1))
+
+#     if gap_start is not None and gap_end is not None:  # Check if both gap_start and gap_end are not None
+#         # for tr in list_tr:  # Loop over all transits in list_tr
+#         ax1.axvspan(gap_start, gap_end, alpha=0.2)
+
+#     ax1.set_ylabel('Airmass', fontsize=15)
+#     # ax1.set_xlabel(r'Orbital phase ($\phi$)', fontsize=15)
+#     # plt.legend(loc='upper left', fontsize=12)
+    
+#     hband = a.bands(tr.wv,'h')[2:-2]
+
+#     ax2 = fig.add_subplot(2,1,2)
+
+#     for i,tr in enumerate(list_tr):
+#         ax2.plot(tr.phase, np.nanmean(tr.SNR[:, hband],axis=-1), marker=markers[i], color=colors[i]) # '-'
+#     if gap_start is not None and gap_end is not None:  # Check if both gap_start and gap_end are not None
+#         # for tr in list_tr:  # Loop over all transits in list_tr
+#         ax2.axvspan(gap_start, gap_end, alpha=0.2)
+    
+
+#     ax2.set_ylabel('Mean H-band S/N\nper exposure', fontsize=15)
+#     ax2.set_xlabel(r'Orbital phase ($\phi$)', fontsize=15)
+
+#     plt.tight_layout()
+
+#     fig2, ax3 = plt.subplots(figsize=(7,3), dpi=300)
+    
+#     for i,tr in enumerate(list_tr):
+#         ax3.scatter(np.mean(tr.wv,axis=-1).T, np.nanmean(tr.SNR,axis=0).T,
+#                    marker=markers[i], color=colors[i]) # '-', label='Transit {}'.format(i+1)
+
+
+#     ax3.set_ylabel('Mean S/N\nper order', fontsize=15)
+#     ax3.set_xlabel(r'Wavelength ($\mu$m)', fontsize=15)
+#     # ax[0].axvspan(np.mean(tr.wv,axis=-1)[28], np.mean(tr.wv,axis=-1)[36], alpha=0.2, color='darkorange',label='H-band')
+#     # ax[0].legend(loc='upper left', fontsize=12) #, bbox_to_anchor=(0.9, 0.71)
+    
+
+#     # plt.subplots_adjust(hspace=0.5)
+    
+
+#     if path_fig is not None:
+#         plt.savefig(path_fig+'fig_SNR_{}.pdf'.format(fig_name))
+
 # def plot_logl(corrRV0, loglbl, var_in, var_out, n_pcas, good_rv_idx=0, switch=False):
 
 #     size_in, size_out = np.unique(var_in, return_counts=True)
@@ -1851,7 +2068,7 @@ def plot_airmass(list_tr, markers=['o','s','d'],
 def _get_fig_and_ax_inputs(fig, ax, nrows=1, ncols=1, **kwargs):
     if ax is None:
         if fig is None:
-            fig, ax = plt.subplots(nrows, ncols, **kwargs)
+            fig, ax = plt.subplots(nrows, ncols, dpi=200, **kwargs)
         else:
             ax = fig.gca()
 
